@@ -1,0 +1,30 @@
+# Secrets — never commit real keys
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Runtime data (SQLite checkpoints are recreated automatically)
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Generated reports (downloaded from the UI; keep the folder itself)
+reports/*
+!reports/.gitkeep
+
+# Streamlit secrets (template .streamlit/secrets.toml.example is safe)
+.streamlit/secrets.toml
