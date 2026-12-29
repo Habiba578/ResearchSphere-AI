@@ -1,5 +1,7 @@
 # Verification Report — 10-Point Review (22 December 2026)
 
+> **Historical record:** This report documents verification of an earlier Streamlit-based version of the project. The current application uses a React + TypeScript frontend and a FastAPI backend. Historical Streamlit test results and UI checks below are retained as records of that earlier version; they do not describe the current interface.
+
 All results below are from commands actually executed on the
 verification machine (4 CPU cores, 7.8 GiB RAM with little free,
 Python 3.12.3, streamlit 1.69.0). Nothing is claimed verified unless

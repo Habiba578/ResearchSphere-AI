@@ -1,380 +1,541 @@
-# LangGraph Multi-Agent Research and Report Generation System
+# ResearchSphere AI — Multi-Agent Academic Research Assistant
 
-An AI-powered research assistant built with **Python, LangGraph, and
-LangChain**. A **Supervisor Agent** coordinates a **Research Agent**
-and a **Summarization Agent** through a LangGraph workflow with a
-custom state schema, **SQLite checkpointing**, and a
-**Human-in-the-Loop** approval step. A **Streamlit** web interface
-lets a user enter a topic, review the collected sources and draft
-report, and approve the draft or reject it with feedback to trigger a
-revision.
+ResearchSphere AI is an AI-powered academic research assistant built with **Python, LangGraph, LangChain, FastAPI, and React**. A **Supervisor Agent** coordinates a **Research Agent** and a **Summarization Agent** through a LangGraph workflow with a custom state schema, **SQLite checkpointing**, and **Human-in-the-Loop (HITL)** approval stages.
 
-**The LLM runs locally through [Ollama](https://ollama.com)** — no API
-key and no cost (Google Gemini is an *optional* alternative provider,
-see Configuration). **Sources are real academic/general sources**:
-Semantic Scholar, Crossref, arXiv, Wikipedia and DuckDuckGo (no key
-needed), collected with authors, publication dates and DOIs where
-available, and every citation links to a real collected URL/DOI.
-There is no demo/fake/mock mode in the shipped app (mocks exist only
-inside the test suite): if Ollama is not running, the system stops
-and tells you exactly how to fix it instead of presenting template
-text as real generation.
+The React + TypeScript frontend communicates with the FastAPI backend, allowing users to enter research topics, inspect agent activity, approve planned tool execution, review generated reports, and approve or reject drafts with feedback.
 
-## How it works
+**The default LLM runs locally through [Ollama](https://ollama.com)** — no API key is required for the default setup. Google Gemini and OpenAI-compatible providers are optional alternatives.
+
+**Research uses real academic and general sources**, including Semantic Scholar, Crossref, arXiv, Wikipedia, and DuckDuckGo. Available authors, publication dates, DOIs, and source URLs are collected and used in the research workflow.
+
+The shipped application does not use a demo or fake-generation mode. Tests use test doubles only at the testing boundary. If Ollama is unavailable, the application reports the problem instead of presenting fake generation as real output.
+
+---
+
+## How It Works
 
 ```mermaid
 flowchart TD
     START([User enters topic]) --> SUP[Supervisor Agent]
-    SUP -->|plan_research| PLAN[Research Agent - plan only, no tools]
+    SUP -->|plan_research| PLAN[Research Agent - planning]
     PLAN --> SUP
-    SUP -->|tool_approval| TAPPR[Human approval BEFORE tool execution]
+    SUP -->|tool_approval| TAPPR[Human approval before tool execution]
     TAPPR --> SUP
-    SUP -->|research| RES[Research Agent - collect + verify DOIs]
+    SUP -->|research| RES[Research Agent - source collection]
     SUP -->|summarize| SUM[Summarization Agent]
-    SUP -->|human_review| HITL[Human Review - interrupt]
-    SUP -->|revise| REV[Summarization Agent - revise]
+    SUP -->|human_review| HITL[Human review interrupt]
+    SUP -->|revise| REV[Summarization Agent - revision]
     SUP -->|finalize| FIN[Finalize report]
     RES --> SUP
     SUM --> SUP
     HITL --> SUP
     REV --> SUP
-    FIN --> END([Final report MD/PDF])
-    RES -.-> TOOLS[Semantic Scholar / Crossref / arXiv / Wikipedia / DuckDuckGo]
-    RES -.-> VERIFY[DOI lookup + reference verification]
-    SUP -.-> DB[(SQLite checkpoint + history)]
+    FIN --> END([Final Markdown/PDF report])
+    RES -.-> TOOLS[Academic and general research tools]
+    RES -.-> VERIFY[DOI lookup and reference verification]
+    SUP -.-> DB[(SQLite checkpoint and history)]
 ```
 
-1. The **Supervisor Agent** inspects the shared state after every step
-   and decides what happens next (deterministic, rule-based routing).
-   If a step fails transiently it routes a bounded retry
-   (`MAX_RETRIES`); if the budget is exhausted the real error is
-   raised, never hidden.
-2. The **Research Agent** plans research questions (LLM only — no
-   external tool runs yet), and after human approval collects real
-   academic/general sources through the research tools (validated
-   with Pydantic). It then **verifies collected DOI references**:
-   the DOI lookup / reference-verification tools resolve up to
-   `MAX_DOI_VERIFICATIONS` DOIs (Crossref, falling back to doi.org)
-   and check the registered title/authors against the collected
-   record. Each source is marked *verified*, *metadata mismatch*,
-   *unresolved*, or *not checked* in the UI, the activity log, and
-   the report references (`[DOI verified]` etc.). Verification
-   failures are recorded honestly and never mark a source verified
-   unless its DOI actually resolved and matched.
-3. The **Summarization Agent** turns the findings into a structured
-   Markdown report: executive summary, key findings, analysis
-   comparing sources, limitations/research gaps, conclusion, and
-   numbered citations. The References section is rebuilt from the
-   actual collected sources, so citations always point to real
-   URLs/DOIs.
-4. The workflow **pauses twice** (LangGraph `interrupt()`):
-   **(a) before critical tool execution** — the planned research
-   tools/queries are shown and no external tool runs until a human
-   approves (rejecting stops the run without executing tools); and
-   **(b) with the draft report** — approve to finalise, or reject
-   with feedback to send the draft back for revision (bounded by
-   `MAX_REVISIONS`). Both pauses are checkpointed and survive an
-   app restart.
-5. All state is **checkpointed in SQLite** under a thread id, so a
-   paused review survives an app restart and can be resumed later.
+### Workflow Explanation
 
-## Setup (step by step)
+1. **Supervisor Agent:** Inspects the shared state after every workflow step and decides what happens next using rule-based routing. If a step fails transiently, it allows a bounded retry using `MAX_RETRIES`. If the retry budget is exhausted, the actual error is raised rather than hidden.
 
-### 1. Install Ollama and download the model (once)
+2. **Research Agent:** Plans research questions using the configured LLM. Planning does not execute external tools. After human approval, it collects real academic and general sources using the research tools, with Pydantic validation.
 
-1. Install Ollama from <https://ollama.com> (Windows, macOS, Linux).
-2. Open a terminal and download the default model (about 2 GB):
+3. **DOI Verification:** The workflow checks collected DOI references using Crossref, with doi.org CSL-JSON as a fallback. Verification checks registered metadata against collected records. Sources can receive statuses such as verified, metadata mismatch, unresolved, or not checked. Verification failures are reported honestly.
 
-   ```bash
-   ollama pull llama3.2:latest
-   ```
+4. **Summarization Agent:** Converts collected findings into a structured Markdown report containing an executive summary, key findings, source analysis, limitations or research gaps, conclusion, and numbered citations. References are rebuilt from the collected sources.
 
-3. Verify it is installed:
+5. **Human-in-the-Loop:** The workflow pauses at two approval stages:
+   - **Tool approval:** Planned research tools and queries are shown to the user before execution. Approved plans proceed; rejected plans stop without executing the planned research tools.
+   - **Report review:** The user reviews the draft report and can approve it or reject it with feedback for revision. Revisions are bounded by `MAX_REVISIONS`.
 
-   ```bash
-   ollama list
-   ```
+6. **SQLite Checkpointing:** Workflow state is checkpointed in SQLite using a thread ID. Paused approval and review stages can be resumed after an application restart.
 
-   You should see `llama3.2:latest` in the list. Make sure Ollama is
-   running before using the project (open the Ollama app, or run
-   `ollama serve` in a terminal).
+---
 
-   `llama3.2:latest` (the 3B Llama 3.2 model, about 2 GB) is the
-   default for all agents and is sized for an 8 GB RAM Windows 10
-   laptop: the project defaults to a 4096-token context, at most 6
-   sources per run, bounded prompt text per source, and at most
-   1024 output tokens per generation. Expect the model to use
-   roughly 2.5–3.5 GB of RAM while generating; close other heavy
-   apps (browser tabs, IDEs) before a run, and note the first
-   generation after starting Ollama is slower while the model
-   loads. A full report on CPU can take a few minutes.
-   Alternatives: `qwen2.5:3b`, `phi3`, or `llama3.2:1b` for slower
-   machines — download the model first (`ollama pull <model>`),
-   then set `MODEL_NAME` in `.env`.
+## Setup (Step by Step)
 
-### 2. Install the project
+### 1. Install Ollama and Download the Model
 
-```bash
+Install Ollama from:
+
+https://ollama.com
+
+Open a terminal and download the default model:
+
+```powershell
+ollama pull llama3.2:latest
+```
+
+Verify installation:
+
+```powershell
+ollama list
+```
+
+You should see `llama3.2:latest` in the list.
+
+Make sure Ollama is running before using the application. You can open the Ollama application or run:
+
+```powershell
+ollama serve
+```
+
+The default model is `llama3.2:latest`. Model performance and memory requirements depend on the available hardware. The project uses configurable context and output limits to keep generation manageable.
+
+Other Ollama models can be used by downloading them first and changing the model configuration in `.env`.
+
+### 2. Install the Python Backend
+
+From the project root:
+
+```powershell
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+```
+
+Activate the environment on Windows:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Install dependencies:
+
+```powershell
 pip install -r requirements.txt
 ```
 
-### 3. Check your Ollama setup
+If you use the project test dependencies:
 
-```bash
-python scripts/check_ollama.py            # server + model check
-python scripts/check_ollama.py --prompt   # also send a test prompt
+```powershell
+pip install -e ".[dev]"
 ```
 
-On Windows, use `py scripts\check_ollama.py` if `python` is not on
-your PATH. The check prints PASS/FAIL for each step and the exact
-command to fix anything that is missing.
+### 3. Install the Frontend Dependencies
 
-### 4. Run
+Open a terminal in the project root:
 
-```bash
-streamlit run streamlit_app.py   # web interface (http://localhost:8501)
+```powershell
+cd frontend
+npm install
 ```
 
-or in a terminal:
+Return to the project root when needed:
 
-```bash
-PYTHONPATH=src python -m research_system.cli "Your research topic"
-# Windows PowerShell:
-#   $env:PYTHONPATH="src"; python -m research_system.cli "Your research topic"
+```powershell
+cd ..
 ```
 
-An internet connection is required while running, because sources are
-collected live from Semantic Scholar, Crossref, arXiv, Wikipedia
-and DuckDuckGo. Generation
-itself is fully local through Ollama. On CPU, generating a full
-report with a 3B model can take a few minutes — this is normal; the
-interface shows a spinner while the agents work.
+### 4. Check Ollama Setup
+
+From the project root:
+
+```powershell
+python scripts/check_ollama.py
+```
+
+To also send a test prompt:
+
+```powershell
+python scripts/check_ollama.py --prompt
+```
+
+The checker reports whether the Ollama server and configured model are available.
+
+### 5. Run the Application
+
+The application has two components. Start them in separate terminals.
+
+**Terminal 1 — FastAPI Backend**
+
+From the project root, with the Python virtual environment activated:
+
+```powershell
+python -m uvicorn research_system.api:app --app-dir src --host 127.0.0.1 --port 8000 --reload
+```
+
+Backend API:
+
+`http://127.0.0.1:8000`
+
+Interactive API documentation:
+
+`http://127.0.0.1:8000/docs`
+
+**Terminal 2 — React Frontend**
+
+From the project root:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open the application:
+
+`http://localhost:5173`
+
+Keep both terminals running while using the application.
+
+### 6. CLI Usage
+
+A command-line interface is also available:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m research_system.cli "Your research topic"
+```
+
+---
 
 ## Configuration
 
-No configuration is required for the default Ollama setup. To change
-anything, copy `.env.example` to `.env` and edit it:
+The default Ollama setup does not require an API key.
+
+To change configuration, copy `.env.example` to `.env` and edit the required values.
 
 | Variable | Default | Purpose |
-| --- | --- | --- |
-| `LLM_PROVIDER` | `ollama` | `ollama` (required/default), `gemini` (optional), or `openai-compatible` |
+|---|---|---|
+| `LLM_PROVIDER` | `ollama` | `ollama` (default), `gemini` (optional), or `openai-compatible` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Local Ollama server address |
-| `MODEL_NAME` | `llama3.2:latest` | Model for the selected provider (Ollama model by default; must be pulled first) |
-| `OLLAMA_MODEL` | — | Optional override of `MODEL_NAME` for Ollama (backward compatibility) |
-| `OLLAMA_NUM_CTX` | `4096` | Ollama context window (sized for 8 GB RAM) |
-| `OLLAMA_NUM_PREDICT` | `1024` | Max output tokens per generation |
-| `GOOGLE_API_KEY` | — | Only for optional `LLM_PROVIDER=gemini` |
-| `LLM_API_KEY` | — | Only for `LLM_PROVIDER=openai-compatible` |
-| `LLM_BASE_URL` / `LLM_MODEL` | — / `gpt-4o-mini` | Hosted API endpoint/model |
-| `TAVILY_API_KEY` | — | Optional: upgrades web search from DuckDuckGo to Tavily |
-| `SEMANTIC_SCHOLAR_API_KEY` | — | Optional: raises Semantic Scholar rate limit |
-| `DATABASE_PATH` | `data/checkpoints.db` | SQLite checkpoint + history file |
+| `MODEL_NAME` | `llama3.2:latest` | Model for the selected provider |
+| `OLLAMA_MODEL` | — | Optional Ollama model override |
+| `OLLAMA_NUM_CTX` | `4096` | Ollama context window |
+| `OLLAMA_NUM_PREDICT` | `1024` | Maximum output tokens per generation |
+| `GOOGLE_API_KEY` | — | API key for optional Gemini provider |
+| `LLM_API_KEY` | — | API key for an OpenAI-compatible provider |
+| `LLM_BASE_URL` | — | Hosted API endpoint |
+| `LLM_MODEL` | `gpt-4o-mini` | Hosted model name |
+| `TAVILY_API_KEY` | — | Optional Tavily search integration |
+| `SEMANTIC_SCHOLAR_API_KEY` | — | Optional key to increase Semantic Scholar rate limits |
+| `DATABASE_PATH` | `data/checkpoints.db` | SQLite checkpoint and history database |
 | `MAX_REVISIONS` | `2` | Maximum human-feedback revision rounds |
 | `MAX_SOURCES` | `6` | Maximum sources collected per run |
 | `MAX_RETRIES` | `1` | Bounded retries per failed workflow step |
 
-Secrets are read from the environment only — never hard-coded, and
-`.env` is excluded from Git by `.gitignore`.
+Secrets are read from environment variables and must never be hard-coded. The `.env` file is excluded from Git through `.gitignore`.
 
-## Teacher requirements — where each is implemented
+---
 
-Assignment: *Project 3: LangGraph Multi-Agent System with
-Human-in-the-Loop* (supervisor-based workflow, LangGraph, persistent
-SQLite/Redis checkpointing, custom state schemas, manual approval
-interrupts for critical tool execution).
+## Teacher Requirements — Where Each Is Implemented
+
+Assignment: *Project 3: LangGraph Multi-Agent System with Human-in-the-Loop.*
 
 | Requirement | Implementation |
-| --- | --- |
-| Supervisor-based multi-agent workflow | `agents/supervisor.py` routes every step; Research + Summarization agents in `agents/` |
-| LangGraph | `graph.py` StateGraph with conditional edges, nodes returning to the supervisor |
-| Persistent SQLite checkpointing | `SqliteSaver` in `graph.py` (`DATABASE_PATH`), thread ids, restart-resume tested; history table in `history.py` |
-| Custom state schemas | `state.py` TypedDict + reducers; Pydantic validation in `schemas.py` |
-| Manual approval interrupts for critical tool execution | `tool_approval` interrupt node in `graph.py` pauses **before** research tools run, showing planned tools/queries in the UI; approve executes, reject stops without executing. A second interrupt approves the draft report |
+|---|---|
+| Supervisor-based multi-agent workflow | `agents/supervisor.py` coordinates workflow steps and routes execution |
+| LangGraph | `graph.py` implements a StateGraph with nodes, conditional edges, and workflow transitions |
+| Persistent checkpointing | SQLite checkpointer in `graph.py`, configured through `DATABASE_PATH`, with thread IDs and resume support |
+| Custom state schemas | `state.py` defines the TypedDict state and reducers |
+| Data validation | Pydantic validation in `schemas.py` and API schemas |
+| Manual approval for critical tool execution | `tool_approval` interrupt pauses the workflow before planned research tool execution |
+| Human report review | `human_review` interrupt allows the user to approve or reject a draft report |
+| Feedback-based revision | Rejected drafts return to the Summarization Agent for bounded revision |
+| Persistent workflow resume | SQLite checkpoints preserve interrupted workflow state across application restarts |
 
-## Optional: Google Gemini provider
+**Note:** SQLite is the implemented persistence mechanism. Redis is not currently used.
 
-Ollama is the default and required path and needs no key. If you
-want to try Gemini instead:
+---
 
-1. Get a free API key from Google AI Studio:
-   <https://aistudio.google.com/apikey>
-2. Copy `.env.example` to `.env` and set:
+## Optional: Google Gemini Provider
 
-   ```env
-   LLM_PROVIDER=gemini
-   GOOGLE_API_KEY=<your key>
-   MODEL_NAME=gemini-2.5-flash
-   ```
+Ollama is the default provider and does not require an API key.
 
-3. Run the project as usual. Selecting Gemini without a key stops
-   with a clear configuration error. Never commit `.env` to GitHub.
+To use Gemini instead:
 
-## Research tools and API limits
+1. Obtain an API key from Google AI Studio:
 
-| Tool | API | Key needed | Notes |
-| --- | --- | --- | --- |
-| Semantic Scholar search | `api.semanticscholar.org/graph/v1` | No (optional key raises limit) | Unauthenticated use is shared-rate-limited (~100 req/5 min); HTTP 429 is handled and other backends still contribute |
-| Crossref search | `api.crossref.org/works` | No | Polite pool via User-Agent |
-| DOI lookup | Crossref, falling back to doi.org CSL-JSON | No | Runs inside the workflow after tool approval, for collected DOI sources; works for Crossref and DataCite (e.g. arXiv) DOIs |
-| Reference verification | DOI lookup + metadata match | No | Runs inside the workflow after collection (bounded by `MAX_DOI_VERIFICATIONS`); structured verdict per source, shown in Collected Sources and marked in report references; unresolved DOIs are reported as not verified |
-| arXiv search | `export.arxiv.org/api` | No | Authors, date, abstract, DOI captured |
-| Wikipedia search | `en.wikipedia.org/w/api.php` | No | Background sources |
-| DuckDuckGo search | `ddgs` package | No | General web; Tavily key optionally replaces it |
+   https://aistudio.google.com/apikey
 
-All tools validate input/output with Pydantic, use timeouts and
-bounded retries on transient errors, and never invent sources.
+2. Copy `.env.example` to `.env` and configure:
 
-## Interface sections
+```env
+LLM_PROVIDER=gemini
+GOOGLE_API_KEY=your_api_key
+MODEL_NAME=gemini-2.5-flash
+```
 
-Sidebar navigation: **Home Dashboard** (agent cards + session
-metrics), **New Research** (topic + optional instructions, full
-flow), **Research Progress** (stage indicator, questions, agent
-log), **Collected Sources** (authors/year/DOI/venue + DOI verification status), **Research
-Summary**, **Human Approval** (approve / reject with feedback),
-**Final Report** (Markdown + PDF download), and **Previous Research
-History** (reopen earlier sessions from SQLite).
+3. Run the application using the normal backend and frontend commands.
 
-## Architecture diagram
+Selecting Gemini without the required API key results in a configuration error. Never commit `.env` to GitHub.
+
+An OpenAI-compatible provider is also supported through the relevant environment variables.
+
+---
+
+## Research Tools and API Limits
+
+| Tool | API / Library | Key Needed | Purpose |
+|---|---|---|---|
+| Semantic Scholar | `api.semanticscholar.org/graph/v1` | Optional | Academic paper search and metadata |
+| Crossref | `api.crossref.org/works` | No | Academic publication search and DOI metadata |
+| DOI lookup | Crossref and doi.org CSL-JSON | No | DOI resolution and reference verification |
+| arXiv | `export.arxiv.org/api` | No | Scientific papers and preprints |
+| Wikipedia | `en.wikipedia.org/w/api.php` | No | General background information |
+| DuckDuckGo | `ddgs` package | No | General web search |
+| Tavily | Tavily API | Optional | Alternative web search integration |
+
+Research tools validate their inputs and outputs, use timeouts, and apply bounded retries for transient failures.
+
+Individual source services can be unavailable or rate-limited. The application reports source collection and verification problems rather than silently treating failed sources as verified.
+
+---
+
+## Interface Sections
+
+The React frontend provides the following main sections:
+
+- **Overview:** Application overview and research activity information.
+- **Research Workspace:** Enter a research topic and initiate a research workflow.
+- **Agent Activity:** Inspect workflow progress and agent activity.
+- **Human Review:** Review pending approvals, approve planned tool execution, and review or reject draft reports with feedback.
+- **Reports:** Access generated research reports and available downloads.
+- **History:** Access previous research sessions and their saved workflow information.
+
+The frontend communicates with the backend through the FastAPI API.
+
+---
+
+## Architecture Diagram
 
 ```mermaid
 flowchart LR
-    UI[Streamlit UI] --> SVC[ResearchService]
-    SVC --> GRAPH[LangGraph workflow]
-    GRAPH --> SUP[Supervisor]
+    UI[React + TypeScript Frontend] --> API[FastAPI Backend]
+    API --> SVC[ResearchService]
+    SVC --> GRAPH[LangGraph Workflow]
+
+    GRAPH --> SUP[Supervisor Agent]
     GRAPH --> RES[Research Agent]
     GRAPH --> SUM[Summarization Agent]
-    RES --> TOOLS[Academic + general search tools]
-    RES --> VERIFY[DOI lookup + reference verification]
-    RES --> LLM[LLM layer]
+
+    RES --> TOOLS[Academic and General Search Tools]
+    RES --> VERIFY[DOI Lookup and Reference Verification]
+
+    RES --> LLM[LLM Layer]
     SUM --> LLM
-    LLM --> OLLAMA[Ollama local - default]
-    LLM -.-> GEMINI[Gemini - optional]
-    GRAPH --> DB[(SQLite checkpoints)]
-    SVC --> HIST[(SQLite history)]
-    UI --> PDF[PDF export]
+
+    LLM --> OLLAMA[Ollama - Default]
+    LLM -.-> GEMINI[Gemini - Optional]
+    LLM -.-> HOSTED[OpenAI-Compatible - Optional]
+
+    GRAPH --> DB[(SQLite Checkpoints)]
+    SVC --> HIST[(SQLite History)]
+
+    API --> PDF[Markdown and PDF Report Endpoints]
+    UI --> PDF
 ```
+
+### Main Components
+
+| Component | Responsibility |
+|---|---|
+| React frontend | User interface and interaction |
+| FastAPI | Backend API and frontend communication |
+| ResearchService | Application-level workflow operations |
+| LangGraph | Multi-agent workflow orchestration |
+| Supervisor Agent | Workflow routing and coordination |
+| Research Agent | Research planning and source collection |
+| Summarization Agent | Report generation and revision |
+| SQLite | Workflow checkpointing and research history |
+| Ollama | Default local LLM provider |
+
+---
 
 ## Limitations
 
-- Report quality depends on the local model; a 3B model is weaker
-  than large hosted models and can still make mistakes — that is why
-  human approval and real citations are built in.
-- Source APIs can rate-limit (especially Semantic Scholar without a
-  key) or be unreachable; the composite collector tolerates
-  individual backend failures and reports them honestly.
-- PDF export uses core Latin-1 fonts; characters outside that range
-  are replaced in the PDF (Markdown download keeps full Unicode).
-- Cloud deployment cannot reach a laptop's Ollama (see Deployment).
+- Research quality depends on the selected LLM. Smaller local models can produce incomplete or incorrect information.
+- Generated research reports should be reviewed before academic use.
+- Source APIs may rate-limit requests or become temporarily unavailable.
+- DOI verification depends on available registration metadata and external services.
+- PDF export uses the fonts supported by the PDF implementation; some Unicode characters may not render as expected.
+- A cloud-hosted backend cannot automatically access Ollama running on a personal laptop.
+- Public deployment requires a separately accessible backend, frontend configuration, and a reachable LLM provider.
+
+---
 
 ## Troubleshooting
 
-- **"Could not reach the Ollama server"** — Ollama is not running.
-  Open the Ollama app or run `ollama serve`, then try again. Run
-  `python scripts/check_ollama.py` to confirm.
-- **"Model … is not downloaded yet"** — run `ollama pull llama3.2:latest`
-  (or the model named in the message), check with `ollama list`.
-- **Generation is slow** — normal on CPU with a 3B model. Close heavy
-  applications, or switch to a smaller model: `ollama pull
-  llama3.2:1b` and set `MODEL_NAME=llama3.2:1b` in `.env`.
-- **"Could not collect any real sources"** — check your internet
-  connection; sources are fetched live. The error message lists what
-  each search backend reported.
-- **Windows: `python` not recognised** — use `py` instead, or
-  reinstall Python with "Add python.exe to PATH" ticked. Activate the
-  virtual environment with `.venv\Scripts\activate` (PowerShell may
-  need `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once).
+**Could not reach the Ollama server**
 
-## Project structure
+Make sure Ollama is running. Open the Ollama application or run:
 
-```
-├── streamlit_app.py              # Streamlit web interface
-├── scripts/check_ollama.py       # Ollama setup checker (run first)
-├── requirements.txt              # Runtime dependencies
-├── pyproject.toml                # Package metadata + pytest config
-├── .env.example                  # Configuration template (no secrets)
-├── .github/workflows/tests.yml   # CI: tests on Python 3.11 / 3.12
-├── src/research_system/
-│   ├── config.py                 # Environment-based settings
-│   ├── state.py                  # Custom TypedDict state + reducers
-│   ├── llm.py                    # Ollama (default) + Gemini/hosted LLM layer
-│   ├── schemas.py                # Pydantic source/tool validation
-│   ├── tools.py                  # DuckDuckGo/Wikipedia/arXiv/Tavily tools
-│   ├── academic_tools.py         # Semantic Scholar/Crossref/DOI/verification
-│   ├── history.py                # Previous-research history (SQLite)
-│   ├── report_pdf.py             # Markdown -> PDF export (fpdf2)
-│   ├── agents/
-│   │   ├── supervisor.py         # Routing / coordination
-│   │   ├── research.py           # Question planning + source collection
-│   │   └── summarization.py      # Drafting + revision
-│   ├── graph.py                  # LangGraph workflow + SQLite checkpointer
-│   ├── service.py                # Start / resume / inspect API for the UI
-│   └── cli.py                    # Terminal interface
-├── tests/                        # Unit + integration tests (mocked boundary)
-└── docs/
-    ├── architecture.md
-    ├── user-guide.md
-    ├── deployment.md
-    └── testing-report.md
+```powershell
+ollama serve
 ```
 
-## Running the tests
+Then check:
 
-```bash
+```powershell
+python scripts/check_ollama.py
+```
+
+**Model is not downloaded**
+
+Download the configured model:
+
+```powershell
+ollama pull llama3.2:latest
+```
+
+Check installed models:
+
+```powershell
+ollama list
+```
+
+**Generation is slow**
+
+Local model generation can take time, especially on CPU. Close unnecessary applications and check available system resources.
+
+**Could not collect real sources**
+
+Check your internet connection and the availability of academic search services. Some APIs may be rate-limited or temporarily unavailable.
+
+**Frontend cannot connect to backend**
+
+Make sure the FastAPI backend is running on port `8000` and the frontend is using the correct backend API configuration.
+
+**Python command is not recognized**
+
+On Windows, try `py` instead of `python`, or reinstall Python with the PATH option enabled.
+
+**Frontend dependencies are missing**
+
+From the frontend directory, run:
+
+```powershell
+npm install
+```
+
+---
+
+## Project Structure
+
+```text
+ResearchSphere-AI/
+│
+├── .github/
+│   └── workflows/
+│       └── tests.yml
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   └── vite.config.ts
+│
+├── scripts/
+│   └── check_ollama.py
+│
+├── src/
+│   └── research_system/
+│       ├── agents/
+│       │   ├── supervisor.py
+│       │   ├── research.py
+│       │   └── summarization.py
+│       │
+│       ├── __init__.py
+│       ├── academic_tools.py
+│       ├── api.py
+│       ├── api_schemas.py
+│       ├── cli.py
+│       ├── config.py
+│       ├── graph.py
+│       ├── history.py
+│       ├── llm.py
+│       ├── report_pdf.py
+│       ├── schemas.py
+│       ├── service.py
+│       ├── state.py
+│       └── tools.py
+│
+├── tests/
+│
+├── docs/
+│   ├── architecture.md
+│   ├── deployment.md
+│   ├── user-guide.md
+│   ├── testing-report.md
+│   └── verification-report.md
+│
+├── data/
+├── .env.example
+├── .gitignore
+├── pyproject.toml
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## Running the Tests
+
+Install development dependencies:
+
+```powershell
 pip install -e ".[dev]"
-python -m pytest -q
 ```
 
-The suite covers the state reducers, real search-tool parsing and
-error paths (network mocked at the boundary), agents, supervisor
-routing, Ollama provider selection and its unavailable-server/model
-error messages, the full graph run, both human-review paths (approve,
-and reject → revise → approve), the revision limit, and checkpoint
-resume after a simulated restart. Tests inject test doubles for the
-LLM and search tool, so they need no Ollama server and no network —
-that mocking exists only inside the test suite; the shipped
-application always uses the real Ollama model and real sources.
+Run the test suite:
 
-## Deployment (deployed web app link)
+```powershell
+python -m pytest .\tests\ -v
+```
 
-Submission needs a GitHub repository link **and** a deployed web
-app link. **Ollama is a local server**, so a cloud deployment cannot
-reach the Ollama on your laptop: the deployed copy uses the
-optional **Gemini** provider, while local/viva runs use Ollama.
+The test suite covers workflow state, search tools, agents, supervisor routing, LLM provider configuration, graph execution, human approval paths, feedback-based revisions, and checkpoint resume.
 
-Streamlit Community Cloud, step by step:
+Tests use test doubles at external service boundaries, so the test suite does not require a running Ollama server or live research API calls.
 
-1. Push this project to GitHub (CI runs the tests on every push).
-2. Get a free Gemini key: <https://aistudio.google.com/apikey>
-3. Go to <https://share.streamlit.io>, sign in with GitHub, choose
-   **New app**, select the repository/branch and `streamlit_app.py`.
-4. In **Advanced settings → Secrets**, paste (template:
-   `.streamlit/secrets.toml.example`):
+### Frontend Build
 
-   ```toml
-   LLM_PROVIDER = "gemini"
-   GOOGLE_API_KEY = "your-gemini-api-key"
-   MODEL_NAME = "gemini-2.5-flash"
-   ```
+From the frontend directory:
 
-5. Deploy and copy the app URL for submission. The app reads these
-   from Streamlit secrets automatically; no key is in the repo.
+```powershell
+cd frontend
+npm run build
+```
 
-Local run stays Ollama (`streamlit run streamlit_app.py`, no key).
-More detail in [docs/deployment.md](docs/deployment.md).
+To run frontend lint checks:
+
+```powershell
+npm run lint
+```
+
+---
+
+## Deployment
+
+The local application uses React + FastAPI and Ollama. Public deployment is a separate configuration task.
+
+**Important:** A cloud-hosted backend cannot connect to Ollama running on your personal laptop automatically.
+
+A public deployment requires:
+
+1. A hosted FastAPI backend.
+2. A separately hosted React frontend.
+3. Correct frontend API base URL configuration.
+4. CORS configuration for the deployed frontend domain.
+5. A cloud-accessible LLM provider or a separately hosted Ollama service.
+6. Secure environment variables for API keys.
+7. Persistent storage for SQLite databases and workflow checkpoints.
+
+The local development setup is documented in [docs/deployment.md](docs/deployment.md).
+
+**A public deployment URL should only be shared after the deployed application has been tested successfully.** This README does not claim that a public deployment is already configured.
+
+---
 
 ## Technologies
 
-Python · LangGraph · LangChain · Ollama · Google Gemini (optional) ·
-Semantic Scholar · Crossref · arXiv · Wikipedia · DuckDuckGo ·
-Pydantic · SQLite · Streamlit · fpdf2 · Pytest · GitHub Actions
+Python · FastAPI · React · TypeScript · Vite · LangGraph · LangChain · Ollama · Google Gemini (optional) · OpenAI-Compatible Providers (optional) · Semantic Scholar · Crossref · arXiv · Wikipedia · DuckDuckGo · Pydantic · SQLite · fpdf2 · Pytest · GitHub Actions
+
+---
 
 ## License
 
-No license has been chosen yet. Before publishing the repository,
-the project owner should pick one (for example MIT for permissive
-reuse, or no license file to keep all rights reserved) and add a
-`LICENSE` file accordingly. All project code and documentation in
-this repository are original work; third-party libraries are used
-through their public APIs under their own permissive licenses.
+No license has been chosen yet. Before publishing the repository, the project owner should select a license, such as MIT for permissive reuse, or leave the project without a license to retain all rights.
+
+Third-party libraries are used through their respective licenses.

@@ -22,6 +22,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import re
+import time
 from typing import Protocol
 
 from ..llm import TextGenerator, build_prompt
@@ -98,13 +99,35 @@ class ResearchAgent:
         self._verification_tool = verification_tool
 
     def plan_questions(self, topic: str) -> list[str]:
+        started = time.perf_counter()
+
+        logger.info("RESEARCH PLAN START")
+
         prompt = build_prompt(
             "plan_questions",
             "List 4 focused research questions for the topic in the "
             "payload, one per line, each starting with '- '.",
             {"topic": topic},
         )
-        return parse_questions(self._llm.complete(_SYSTEM, prompt), topic)
+
+        try:
+            response = self._llm.complete(_SYSTEM, prompt)
+            questions = parse_questions(response, topic)
+
+            logger.info(
+                "RESEARCH PLAN COMPLETE | duration=%.2fs | questions=%d",
+                time.perf_counter() - started,
+                len(questions),
+            )
+
+            return questions
+
+        except Exception:
+            logger.exception(
+                "RESEARCH PLAN FAILED | duration=%.2fs",
+                time.perf_counter() - started,
+            )
+            raise
 
     def collect_sources(self, topic: str) -> list[Source]:
         """Collect real sources; ``ToolError`` propagates on failure.
@@ -113,21 +136,48 @@ class ResearchAgent:
         enter the state; malformed records are dropped, and if none
         survive the run fails honestly instead of citing junk.
         """
-        raw_sources = self._search_tool.search(topic, max_results=self._max_sources)
-        validated: list[Source] = []
-        for raw in raw_sources:
-            try:
-                validated.append(validate_source(dict(raw)))  # type: ignore[arg-type]
-            except ValidationError:
-                continue
-        sources = dedupe_sources(validated)[: self._max_sources]
-        if not sources:
-            raise ToolError(
-                "Source collection returned no usable, valid sources "
-                "for this topic. Check your internet connection and "
-                "try a more specific topic."
+        started = time.perf_counter()
+        logger.info("SOURCE COLLECTION START")
+
+        try:
+            raw_sources = self._search_tool.search(
+                topic,
+                max_results=self._max_sources,
             )
-        return sources
+
+            validated: list[Source] = []
+            for raw in raw_sources:
+                try:
+                    validated.append(
+                        validate_source(dict(raw))  # type: ignore[arg-type]
+                    )
+                except ValidationError:
+                    continue
+
+            sources = dedupe_sources(validated)[: self._max_sources]
+
+            if not sources:
+                raise ToolError(
+                    "Source collection returned no usable, valid sources "
+                    "for this topic. Check your internet connection and "
+                    "try a more specific topic."
+                )
+
+            logger.info(
+                "SOURCE COLLECTION COMPLETE | duration=%.2fs | raw=%d | valid=%d",
+                time.perf_counter() - started,
+                len(raw_sources),
+                len(sources),
+            )
+
+            return sources
+
+        except Exception:
+            logger.exception(
+                "SOURCE COLLECTION FAILED | duration=%.2fs",
+                time.perf_counter() - started,
+            )
+            raise
 
     def verify_sources(
         self, sources: list[Source]
@@ -145,6 +195,8 @@ class ResearchAgent:
         run, and a source is never marked verified unless the DOI
         actually resolved and matched.
         """
+        started = time.perf_counter()
+        logger.info("SOURCE VERIFICATION START | sources=%d", len(sources))
         enriched: list[Source] = [dict(s) for s in sources]  # type: ignore[misc]
         summary = {"verified": 0, "unverified": 0, "unresolved": 0,
                    "not_checked": 0}
@@ -162,6 +214,10 @@ class ResearchAgent:
                 )
                 summary["not_checked"] += 1
         if not to_check:
+            logger.info(
+                "SOURCE VERIFICATION COMPLETE | duration=%.2fs | checked=0",
+                time.perf_counter() - started,
+            )
             return enriched, summary, [
                 "Reference verification: no DOI sources to verify "
                 f"({summary['not_checked']} not checked)."
@@ -217,18 +273,59 @@ class ResearchAgent:
             f"(metadata mismatch), {summary['unresolved']} unresolved, "
             f"{summary['not_checked']} not checked."
         ]
+        logger.info(
+            "SOURCE VERIFICATION COMPLETE | duration=%.2fs | checked=%d | verified=%d | unverified=%d | unresolved=%d | not_checked=%d",
+            time.perf_counter() - started,
+            len(to_check),
+            summary["verified"],
+            summary["unverified"],
+            summary["unresolved"],
+            summary["not_checked"],
+        )
+
         return enriched, summary, log
 
     def write_findings(self, topic: str, sources: list[Source]) -> str:
-        prompt = build_prompt(
-            "research_notes",
-            "Write concise research notes from the sources in the "
-            "payload. Refer to sources by their bracketed number, "
-            "for example [1]. Do not add facts that are not in the "
-            "source snippets.",
-            {"topic": topic, "sources": compact_sources_for_prompt(sources)},
+        started = time.perf_counter()
+
+        logger.info(
+            "FINDINGS GENERATION START | sources=%d",
+            len(sources),
         )
-        return self._llm.complete(_SYSTEM, prompt).strip()
+
+        try:
+            prompt = build_prompt(
+                "research_notes",
+                "Write concise research notes using only the source records "
+                "in the payload. Every source has an explicit source_id such "
+                "as SOURCE_1 or SOURCE_2. Cite a claim by writing that exact "
+                "ID in square brackets, for example [SOURCE_1]. Copy the "
+                "source_id exactly from the source record. Never guess, "
+                "change, or invent a source ID. Do not use numeric citations "
+                "such as [1]. Do not add facts that are not supported by "
+                "the supplied source text.",
+                {
+                    "topic": topic,
+                    "sources": compact_sources_for_prompt(sources),
+                },
+            )
+
+            findings = self._llm.complete(_SYSTEM, prompt).strip()
+
+            logger.info(
+                "FINDINGS GENERATION COMPLETE | duration=%.2fs | output_chars=%d",
+                time.perf_counter() - started,
+                len(findings),
+            )
+
+            return findings
+
+        except Exception:
+            logger.exception(
+                "FINDINGS GENERATION FAILED | duration=%.2fs",
+                time.perf_counter() - started,
+            )
+            raise
 
     def planned_tools(self, topic: str, questions: list[str]) -> list[dict]:
         """Describe the external tool execution awaiting approval."""

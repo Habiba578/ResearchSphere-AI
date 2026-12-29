@@ -1,4 +1,4 @@
-# Architecture
+﻿# Architecture
 
 ## Overview
 
@@ -12,8 +12,8 @@ before finalisation.
 
 | Agent | File | Responsibility |
 | --- | --- | --- |
-| Supervisor | `src/research_system/agents/supervisor.py` | Deterministic routing: research → summarize → human review → revise/finalize, based only on the current state. No LLM call is spent on routing, which keeps decisions predictable and unit-testable. |
-| Research | `src/research_system/agents/research.py` | Plans research questions, collects real sources via the injected search tool (DuckDuckGo + Wikipedia + arXiv by default), writes findings notes. If no real sources can be collected the run stops with a clear error — placeholder sources are never substituted. |
+| Supervisor | `src/research_system/agents/supervisor.py` | Deterministic routing: research â†’ summarize â†’ human review â†’ revise/finalize, based only on the current state. No LLM call is spent on routing, which keeps decisions predictable and unit-testable. |
+| Research | `src/research_system/agents/research.py` | Plans research questions, collects real sources via the injected search tool (DuckDuckGo + Wikipedia + arXiv by default), writes findings notes. If no real sources can be collected the run stops with a clear error â€” placeholder sources are never substituted. |
 | Summarization | `src/research_system/agents/summarization.py` | Produces the structured Markdown draft with numbered citations, and rewrites it when the reviewer rejects it with feedback. |
 
 ## Workflow graph
@@ -22,11 +22,11 @@ Defined in `src/research_system/graph.py`:
 
 - Nodes: `supervisor`, `research`, `summarize`, `human_review`,
   `revise`, `finalize`.
-- `START → supervisor`, then a **conditional edge** follows the
+- `START â†’ supervisor`, then a **conditional edge** follows the
   supervisor's `next_step` decision.
 - Every working node returns to `supervisor`, so coordination logic
   lives in exactly one place.
-- `finalize → END`.
+- `finalize â†’ END`.
 
 ## Custom state schema
 
@@ -39,14 +39,15 @@ and collected errors.
 Two fields use **reducers** so node updates merge instead of
 overwriting:
 
-- `sources` — merged with de-duplication by URL/title.
-- `activity_log` and `errors` — append-only.
+- `sources` â€” merged with de-duplication by URL/title.
+- `activity_log` and `errors` â€” append-only.
 
 ## Human-in-the-loop
 
 The `human_review` node calls LangGraph's `interrupt()` with the
-draft report as payload. Execution pauses and the caller (Streamlit
-UI, CLI, or tests) receives the payload. Resuming uses
+draft report as payload. Execution pauses and the caller (FastAPI API, CLI, or tests)
+receives the payload. The React frontend displays pending
+approval requests through the FastAPI API. Resuming uses
 `Command(resume={"decision": "approve"})` or
 `{"decision": "reject", "feedback": "..."}`. On rejection the
 supervisor routes to `revise`; the revision counter bounds the loop
@@ -59,7 +60,7 @@ recording the outstanding feedback.
 transition in a SQLite database (`CHECKPOINT_DB`, default
 `data/checkpoints.db`), keyed by `thread_id`. Because the paused
 human-review state is checkpointed, a completely new process pointed
-at the same database file can resume the thread — this is covered by
+at the same database file can resume the thread â€” this is covered by
 an integration test that simulates a restart.
 
 ## LLM and tool layers
@@ -67,7 +68,7 @@ an integration test that simulates a restart.
 Agents depend on two small interfaces, never on a vendor SDK:
 
 - `TextGenerator` (`src/research_system/llm.py`)
-  - `OllamaLLM` — **the default and required path**. Local generation
+  - `OllamaLLM` â€” **the default and required path**. Local generation
     through LangChain's `ChatOllama` against an Ollama server
     (`OLLAMA_BASE_URL`, default `http://localhost:11434`; model
     `MODEL_NAME` (or `OLLAMA_MODEL`), default `llama3.2:latest`). No API key, no cost.
@@ -76,18 +77,18 @@ Agents depend on two small interfaces, never on a vendor SDK:
     model is unavailable; generation-time connection/model errors are
     translated into the same friendly guidance. Fake output is never
     substituted.
-  - `OpenAICompatibleLLM` — optional hosted alternative, configured by
+  - `OpenAICompatibleLLM` â€” optional hosted alternative, configured by
     `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` via `ChatOpenAI`.
   - There is deliberately **no demo/fake generator** in the shipped
     application. Tests inject a test double at this boundary.
-- `SearchTool` (`src/research_system/tools.py`) — real sources only:
-  - `DuckDuckGoSearchTool` — general web search via the `ddgs`
+- `SearchTool` (`src/research_system/tools.py`) â€” real sources only:
+  - `DuckDuckGoSearchTool` â€” general web search via the `ddgs`
     package (no key). Results without real, citable URLs are dropped.
-  - `WikipediaSearchTool` — official Wikipedia API (no key).
-  - `ArxivSearchTool` — official arXiv API (no key).
-  - `TavilySearchTool` — optional upgrade of the web backend when
+  - `WikipediaSearchTool` â€” official Wikipedia API (no key).
+  - `ArxivSearchTool` â€” official arXiv API (no key).
+  - `TavilySearchTool` â€” optional upgrade of the web backend when
     `TAVILY_API_KEY` is set.
-  - `CompositeSearchTool` — runs the backends concurrently with a
+  - `CompositeSearchTool` â€” runs the backends concurrently with a
     bounded wait, de-duplicates by URL, tolerates individual backend
     failures (logged), and raises `ToolError` with every backend's
     reason only when no usable source was collected at all.
@@ -98,10 +99,11 @@ citations always point to real URLs regardless of what the LLM wrote.
 
 ## Service layer
 
-`ResearchService` (`src/research_system/service.py`) wraps graph
-invocation behind `start()`, `resume()`, and `get_state()` so the
-Streamlit app stays a thin presentation layer and the same API is
-exercised directly by the integration tests.
+ResearchService (`src/research_system/service.py`) wraps graph
+invocation behind `start()`, `resume()`, and `get_state()`.
+The FastAPI API exposes these operations to the React frontend,
+while the CLI and integration tests can use the service layer
+directly.
 
 ## Master-spec upgrade (academic tools, validation, history)
 
@@ -147,17 +149,20 @@ exercised directly by the integration tests.
 
 ```mermaid
 flowchart TD
-    UI[Streamlit sections] --> SVC[ResearchService]
+    UI[React Frontend] --> API[FastAPI API]
+    API --> SVC[ResearchService]
     SVC --> G[LangGraph + SQLite checkpointer]
     G --> SUP[Supervisor: routing + bounded retry]
     G --> RES[Research Agent]
     G --> SUM[Summarization Agent]
-    G --> TAPPR[Tool-approval interrupt - before tools]
-    G --> HITL[Draft human-review interrupt]
+    G --> TAPPR[Tool approval interrupt]
+    G --> HITL[Draft human review interrupt]
     RES --> ACAD[Semantic Scholar / Crossref / arXiv]
     RES --> GEN[Wikipedia / DuckDuckGo / Tavily]
     RES --> VER[DOI lookup + reference verification]
     RES --> VAL[Pydantic validation]
-    SVC --> HIST[History table]
-    UI --> PDF[Markdown + PDF download]
+    SVC --> HIST[SQLite history]
+    API --> PDF[Markdown + PDF report endpoints]
+    UI --> PDF
 ```
+

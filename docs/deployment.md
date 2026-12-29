@@ -1,118 +1,165 @@
-# GitHub and Deployment Guide
+# Deployment Guide
 
-This project has **two run modes**, and understanding the difference
-matters for submission:
+This guide explains how to run ResearchSphere AI locally and documents the requirements for a future public deployment.
 
-| | Local run (required path) | Public web hosting (deployed link) |
-|---|---|---|
-| LLM | **Ollama** on the laptop (`llama3.2:latest`, no API key, no cost) | **Google Gemini** via API key in host secrets |
-| Where | Student/friend laptop, viva demonstration | Streamlit Community Cloud |
-| Checkpointing | SQLite file kept on disk — paused workflows survive restarts | SQLite on ephemeral cloud disk — recreated on app restart |
-| Why | Teacher requirement: manual approval interrupts + local Ollama generation | A cloud server cannot reach Ollama running on a laptop |
+The current application uses:
 
-The same code supports both. Only configuration changes
-(`LLM_PROVIDER`); agents, tools, approval interrupts and
-checkpointing are identical.
+- **React + TypeScript + Vite** for the frontend.
+- **FastAPI** for the backend API.
+- **LangGraph** for the multi-agent research workflow.
+- **SQLite** for checkpointing and research history.
+- **Ollama** for local LLM generation.
 
-## 1. Local Ollama run (viva / friend's laptop)
+## 1. Local setup
 
-1. Install Ollama from <https://ollama.com> and start it.
-2. Download the model once: `ollama pull llama3.2:latest`
-   (slower machines may set `MODEL_NAME=llama3.2:1b` in `.env`
-   after pulling that model instead).
-3. In the project folder:
+### Prerequisites
 
-   ```bash
-   python -m venv .venv
-   .venv\Scripts\activate        # Windows; macOS/Linux: source .venv/bin/activate
-   pip install -r requirements.txt
-   python scripts/check_ollama.py --prompt
-   streamlit run streamlit_app.py
-   ```
+Install the following:
 
-4. Enter a topic, **approve tool execution**, review sources and
-   the draft, **approve the draft**, download the report
-   (Markdown/PDF). Internet must be on for real sources; Ollama
-   must stay running throughout.
+- Python 3.12
+- Node.js and npm
+- Git
+- [Ollama](https://ollama.com)
+- An internet connection for collecting live academic and web sources.
 
-No API key is needed for this path — not for Ollama and not for
-the research sources (Semantic Scholar, Crossref, arXiv, Wikipedia,
-DuckDuckGo, DOI lookup/verification).
+### Install the Ollama model
 
-## 2. Create the GitHub repository and push
+Start Ollama and download the configured model:
 
-Publishing requires the project owner's own GitHub account — no
-repository has been created or pushed yet.
+```powershell
+ollama pull llama3.2:latest
+```
 
-1. Sign in to GitHub and create a new **empty** repository (no
-   README, no `.gitignore`, no license — this project already has
-   its own files). Suggested name: `langgraph-multi-agent-research`.
-2. Decide on a license before making the repository public (see
-   the License section of the README) and add a `LICENSE` file if
-   you choose one.
-3. From the project folder:
+Keep the Ollama application or server running while using the research system.
 
-   ```bash
-   git init
-   git add .
-   git commit -m "Project 3: LangGraph multi-agent system with human-in-the-loop"
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/langgraph-multi-agent-research.git
-   git push -u origin main
-   ```
+### Install backend dependencies
 
-Safety checks already in place: `.gitignore` excludes `.env`,
-`.streamlit/secrets.toml`, virtual environments, caches and the
-SQLite checkpoint database, so secrets and runtime data are not
-committed. `.env.example` and `.streamlit/secrets.toml.example`
-document variables without real keys.
+From the project root:
 
-`.github/workflows/tests.yml` runs on every push/pull request: it
-installs the package on Python 3.11 and 3.12, runs the full pytest
-suite (LLM/search mocked at the boundary — no secrets, Ollama
-server, or network needed in CI), and smoke-checks that
-`streamlit_app.py` compiles.
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
 
-## 3. Deploy the public web app (Streamlit Community Cloud + Gemini)
+Run the Ollama configuration check:
 
-This produces the **Web app link** for the teacher's submission box.
+```powershell
+python scripts/check_ollama.py --prompt
+```
 
-1. Push the repository to GitHub (step 2 above).
-2. Create a free Gemini API key at
-   <https://aistudio.google.com/apikey>.
-3. At <https://share.streamlit.io>, choose **New app**, select the
-   repository, the `main` branch, and `streamlit_app.py` as the
-   main file. Dependencies install automatically from
-   `requirements.txt`.
-4. In **Advanced settings → Secrets**, paste:
+### Start the FastAPI backend
 
-   ```toml
-   LLM_PROVIDER = "gemini"
-   GOOGLE_API_KEY = "your-real-key-here"
-   MODEL_NAME = "gemini-2.5-flash"
-   ```
+Open a PowerShell terminal in the project root:
 
-   (Template: `.streamlit/secrets.toml.example`. The app copies
-   Streamlit secrets into its configuration automatically; real
-   environment variables take precedence. Never commit a real
-   `.streamlit/secrets.toml` or `.env`.)
-5. Click **Deploy**, open the app URL, and run one topic end to
-   end (approve tool execution, then approve the draft) to confirm
-   the deployed copy works.
-6. Submit that URL as the **Web app** link and the repository URL
-   as the **GitHub repository** link.
+```powershell
+python -m uvicorn research_system.api:app --app-dir src --host 127.0.0.1 --port 8000 --reload
+```
 
-### Deployment limitations (state these honestly)
+The API will be available at:
 
-- The deployed copy uses Gemini because **cloud hosting cannot
-  reach a laptop's Ollama**. The teacher-required Ollama
-  demonstration is the local run in section 1.
-- Streamlit Community Cloud's filesystem is **ephemeral**: the
-  SQLite checkpoint/history database is recreated when the app
-  restarts, so in-progress reviews do not survive a cloud restart.
-  Checkpoint persistence across restarts applies to local or
-  self-hosted runs where the database file is kept.
-- Gemini free-tier rate limits apply to the deployed copy; source
-  APIs (especially unauthenticated Semantic Scholar) can also
-  rate-limit. Failures are shown honestly in the UI; other source
-  backends still contribute.
+- API: `http://127.0.0.1:8000`
+- Interactive API documentation: `http://127.0.0.1:8000/docs`
+- Health endpoint: `http://127.0.0.1:8000/api/health`
+
+Keep this terminal running.
+
+### Start the React frontend
+
+Open a second PowerShell terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open the local frontend address:
+
+`http://localhost:5173`
+
+Keep both the backend and frontend running while using the application.
+
+## 2. Using the application
+
+1. Open the React frontend.
+2. Enter a research topic in Research Workspace.
+3. Start the research workflow.
+4. Review the planned tool calls and respond to the tool approval request.
+5. Allow the agents to collect and process research sources.
+6. Review the generated draft in Human Review.
+7. Approve or reject the draft and provide feedback when needed.
+8. Open the completed report in Reports and download it.
+9. Use History to inspect previous research workflows and Agent Activity to inspect execution events.
+
+The workflow uses LangGraph checkpoints to support interruptions and resumptions.
+
+## 3. CLI option
+
+The command-line interface is also available:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m research_system.cli "Your research topic"
+```
+
+The CLI uses the same research service and workflow.
+
+## 4. Automated testing
+
+The GitHub Actions workflow is defined in:
+
+`.github/workflows/tests.yml`
+
+It installs the project dependencies and runs the automated pytest suite.
+
+Run tests locally from the project root:
+
+```powershell
+python -m pytest .\tests\ -v
+```
+
+The React frontend can be checked separately:
+
+```powershell
+cd frontend
+npm run build
+npm run lint
+```
+
+## 5. Public deployment requirements
+
+The application is currently configured for local development. A public deployment requires separate hosting for the React frontend and FastAPI backend.
+
+Before deployment, the following changes are necessary:
+
+1. Make the frontend API base URL configurable instead of hard-coding `http://127.0.0.1:8000`.
+2. Configure FastAPI CORS to allow the actual deployed frontend domain.
+3. Deploy the FastAPI backend to a server that can run the required Python dependencies.
+4. Deploy the React production build to a frontend hosting service.
+5. Configure environment variables and secrets securely on the hosting platforms.
+6. Provide persistent storage for SQLite checkpoints and research history if workflow state must survive server restarts.
+7. Verify that all required external research services are reachable from the backend.
+
+### LLM hosting considerations
+
+The default LLM setup uses Ollama running locally.
+
+A cloud-hosted backend cannot automatically access Ollama running on a user's laptop. Public deployment therefore needs an LLM endpoint accessible to the backend, such as a separately hosted model service or a supported OpenAI-compatible provider.
+
+Any required API keys must be configured as secure environment variables on the hosting platform. Never commit real API keys or `.env` files to GitHub.
+
+### Current deployment status
+
+The project is configured for local React + FastAPI operation.
+
+A public deployment has not been configured by this guide. A working public URL should only be shared after the frontend, backend, API connectivity, LLM configuration, and persistent storage have been deployed and tested.
+
+## 6. Security and configuration
+
+- Keep `.env` out of Git commits.
+- Do not publish API keys, credentials, or private configuration.
+- Use `.env.example` as a reference for environment variables.
+- Do not expose the local Ollama server or development API unnecessarily.
+- Configure production secrets through the hosting platform's environment-variable settings.
+- Review CORS and network access before making the API public.

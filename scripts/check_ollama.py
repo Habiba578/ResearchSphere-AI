@@ -106,8 +106,11 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         "\nAll checks passed. You can now run the project:\n"
-        "  streamlit run streamlit_app.py\n"
-        "or:\n"
+        "  Backend (FastAPI):\n"
+        "  python -m uvicorn research_system.api:app --app-dir src "
+        "--host 127.0.0.1 --port 8000 --reload\n"
+        "  Frontend (React): cd frontend; npm run dev\n"
+        "  Or use the CLI:\n"
         '  PYTHONPATH=src python -m research_system.cli "Your research topic"'
         "\n  (Windows PowerShell: $env:PYTHONPATH=\"src\"; "
         'python -m research_system.cli "Your research topic")'

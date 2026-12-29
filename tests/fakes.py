@@ -1,3 +1,4 @@
+
 """Test doubles: fake LLM and fake search tool.
 
 These exist ONLY for the test suite (mocking at the boundary is
@@ -61,59 +62,83 @@ class FakeLLM:
 
     The output is composed from the structured payload in the prompt,
     which keeps fake reports specific to the entered topic and to the
-    sources that were actually collected, instead of returning canned
-    text unrelated to the input.
+    sources that were actually collected.
     """
 
     def complete(self, system: str, user: str) -> str:
         task, payload = self._parse(user)
+
         handler = {
             "plan_questions": self._plan_questions,
             "research_notes": self._research_notes,
             "draft_report": self._draft_report,
             "revise_report": self._revise_report,
         }.get(task, self._generic)
+
         return handler(payload)
 
     # -- prompt parsing -------------------------------------------------
+
     @staticmethod
     def _parse(user: str) -> tuple[str, dict[str, Any]]:
         task_match = re.search(r"TASK:([a-z_]+)", user)
         task = task_match.group(1) if task_match else ""
+
         payload: dict[str, Any] = {}
+
         if _PAYLOAD_MARKER in user:
             raw = user.split(_PAYLOAD_MARKER, 1)[1].strip()
+
             try:
                 parsed = json.loads(raw)
+
                 if isinstance(parsed, dict):
                     payload = parsed
+
             except json.JSONDecodeError:
                 payload = {}
+
         return task, payload
 
     # -- task handlers --------------------------------------------------
+
     @staticmethod
     def _plan_questions(payload: dict[str, Any]) -> str:
         topic = str(payload.get("topic", "the topic")).strip()
+
         questions = [
             f"What is {topic}, and why does it matter?",
             f"What are the main approaches, methods, or components involved in {topic}?",
             f"What benefits, limitations, and open challenges are reported for {topic}?",
-            f"What recent developments or future directions are emerging in {topic}?",
+            f"What recent developments or future directions are emerging for {topic}?",
         ]
-        return "\n".join(f"- {q}" for q in questions)
+
+        return "\n".join(f"- {question}" for question in questions)
 
     @staticmethod
     def _research_notes(payload: dict[str, Any]) -> str:
         topic = str(payload.get("topic", "the topic")).strip()
         sources = payload.get("sources") or []
+
         lines = [f"Research notes on {topic}:", ""]
+
         if not sources:
             lines.append("No sources were collected for this topic.")
+
         for index, source in enumerate(sources, start=1):
+            source_id = source.get(
+                "source_id",
+                f"SOURCE_{index}",
+            )
             title = source.get("title", "Untitled source")
-            snippet = str(source.get("text") or source.get("snippet", "")).strip()
-            lines.append(f"- [{index}] {title}: {snippet}")
+            snippet = str(
+                source.get("text") or source.get("snippet", "")
+            ).strip()
+
+            lines.append(
+                f"- [{source_id}] {title}: {snippet}"
+            )
+
         return "\n".join(lines)
 
     @classmethod
@@ -121,7 +146,13 @@ class FakeLLM:
         topic = str(payload.get("topic", "the topic")).strip()
         sources = payload.get("sources") or []
         findings = str(payload.get("findings", "")).strip()
-        return cls._compose_report(topic, sources, findings, feedback="")
+
+        return cls._compose_report(
+            topic,
+            sources,
+            findings,
+            feedback="",
+        )
 
     @classmethod
     def _revise_report(cls, payload: dict[str, Any]) -> str:
@@ -129,7 +160,13 @@ class FakeLLM:
         sources = payload.get("sources") or []
         findings = str(payload.get("findings", "")).strip()
         feedback = str(payload.get("human_feedback", "")).strip()
-        return cls._compose_report(topic, sources, findings, feedback=feedback)
+
+        return cls._compose_report(
+            topic,
+            sources,
+            findings,
+            feedback=feedback,
+        )
 
     @staticmethod
     def _compose_report(
@@ -138,18 +175,37 @@ class FakeLLM:
         findings: str,
         feedback: str,
     ) -> str:
-        citations = " ".join(f"[{i}]" for i in range(1, len(sources) + 1))
+        """Build a deterministic report using explicit source IDs."""
+
+        citations = " ".join(
+            f"[{source.get('source_id', f'SOURCE_{index}')}]"
+            for index, source in enumerate(sources, start=1)
+        )
+
         key_points = []
+
         for index, source in enumerate(sources, start=1):
-            snippet = str(source.get("text") or source.get("snippet", "")).strip()
+            source_id = source.get(
+                "source_id",
+                f"SOURCE_{index}",
+            )
+
+            snippet = str(
+                source.get("text") or source.get("snippet", "")
+            ).strip()
+
             if snippet:
-                key_points.append(f"- {snippet} [{index}]")
+                key_points.append(
+                    f"- {snippet} [{source_id}]"
+                )
+
         if not key_points:
-            key_points.append("- No source material was available for this draft.")
+            key_points.append(
+                "- No source material was available for this draft."
+            )
 
         parts = [
             f"# Research Report: {topic}",
-            "",
             "",
             "## Executive Summary",
             "",
@@ -168,11 +224,14 @@ class FakeLLM:
             "## Analysis",
             "",
             findings
-            or f"The collected material gives an initial picture of {topic}. "
-            "A live research run would expand this section with "
-            "evidence drawn directly from the cited sources.",
+            or (
+                f"The collected material gives an initial picture of {topic}. "
+                "A live research run would expand this section with "
+                "evidence drawn directly from the cited sources."
+            ),
             "",
         ]
+
         if feedback:
             parts += [
                 "## Revision Note",
@@ -184,6 +243,7 @@ class FakeLLM:
                 "been addressed.",
                 "",
             ]
+
         parts += [
             "## Conclusion",
             "",
@@ -194,13 +254,19 @@ class FakeLLM:
             "## References",
             "",
         ]
+
         if sources:
             for index, source in enumerate(sources, start=1):
                 title = source.get("title", "Untitled source")
                 url = source.get("url", "")
-                parts.append(f"{index}. {title} — {url}" if url else f"{index}. {title}")
+
+                if url:
+                    parts.append(f"{index}. {title} — {url}")
+                else:
+                    parts.append(f"{index}. {title}")
         else:
             parts.append("No references were collected.")
+
         return "\n".join(parts).strip() + "\n"
 
     @staticmethod
