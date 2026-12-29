@@ -8,7 +8,6 @@ verified, enriched in state, and marked in the report references.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -199,26 +198,6 @@ def test_format_citations_marks_verification():
     ])
     assert "[DOI verified]" in text
     assert "[DOI metadata mismatch]" in text
-
-
-def test_streamlit_secrets_loader(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(root))
-    import streamlit_app
-
-    monkeypatch.delenv("LLM_PROVIDER", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    monkeypatch.setenv("MODEL_NAME", "already-set-model")
-    streamlit_app._load_streamlit_secrets(
-        {"LLM_PROVIDER": "gemini", "GOOGLE_API_KEY": "test-key",
-         "MODEL_NAME": "secret-model", "UNRELATED": "ignored"}
-    )
-    assert os.environ["LLM_PROVIDER"] == "gemini"
-    assert os.environ["GOOGLE_API_KEY"] == "test-key"
-    # Existing environment wins over secrets.
-    assert os.environ["MODEL_NAME"] == "already-set-model"
-    assert "UNRELATED" not in os.environ
-
 
 _RESTART_SCRIPT = '''
 import sys

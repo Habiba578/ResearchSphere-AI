@@ -26,5 +26,9 @@ data/
 reports/*
 !reports/.gitkeep
 
-# Streamlit secrets (template .streamlit/secrets.toml.example is safe)
-.streamlit/secrets.toml
+# Runtime logs
+*.log
+
+# Temporary backup files
+*.before_*
+*.bak

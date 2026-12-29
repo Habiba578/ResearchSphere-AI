@@ -1,3 +1,4 @@
+
 """Unit tests for the real search tools (network mocked at boundary)."""
 
 import json
@@ -38,7 +39,6 @@ def test_dedupe_and_format_citations():
     unique = dedupe_sources(sources)
     assert len(unique) == 2
     text = format_citations(unique)
-    # Citations now include authors/year/DOI when present.
     assert "1. One. https://example.com/1" in text
     assert "2. Two. https://example.com/2" in text
     assert format_citations([]) == "No references were collected."
@@ -126,15 +126,16 @@ def test_wikipedia_search_http(monkeypatch):
                 {"query": {"search": [{"title": "AI agent", "snippet": "s"}]}}
             ).encode()
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, timeout, context=None):
         captured["url"] = request.full_url
         captured["ua"] = request.headers.get("User-agent")
+        captured["context"] = context
         return FakeResponse()
 
     monkeypatch.setattr("research_system.tools.urllib.request.urlopen", fake_urlopen)
     sources = WikipediaSearchTool().search("AI agents", max_results=2)
     assert "en.wikipedia.org/w/api.php" in captured["url"]
-    assert captured["ua"]  # polite User-Agent is sent
+    assert captured["ua"]
     assert sources[0]["url"] == "https://en.wikipedia.org/wiki/AI_agent"
 
 
@@ -189,9 +190,10 @@ def test_tavily_parse_and_http(monkeypatch):
         def read(self):
             return json.dumps(data).encode()
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, timeout, context=None):
         captured["url"] = request.full_url
         captured["body"] = json.loads(request.data.decode())
+        captured["context"] = context
         return FakeResponse()
 
     monkeypatch.setattr("research_system.tools.urllib.request.urlopen", fake_urlopen)
@@ -214,7 +216,13 @@ class _StubTool:
 
 
 def _source(title, url):
-    return {"title": title, "url": url, "snippet": "s", "source_type": "web", "query": "q"}
+    return {
+        "title": title,
+        "url": url,
+        "snippet": "s",
+        "source_type": "web",
+        "query": "q",
+    }
 
 
 def test_composite_merges_and_dedupes_across_backends():
@@ -224,14 +232,20 @@ def test_composite_merges_and_dedupes_across_backends():
             (
                 _StubTool(
                     "b",
-                    [_source("A copy", "https://e.com/1"), _source("B", "https://e.com/2")],
+                    [
+                        _source("A copy", "https://e.com/1"),
+                        _source("B", "https://e.com/2"),
+                    ],
                 ),
                 2,
             ),
         ]
     )
     sources = composite.search("topic", max_results=6)
-    assert [s["url"] for s in sources] == ["https://e.com/1", "https://e.com/2"]
+    assert [s["url"] for s in sources] == [
+        "https://e.com/1",
+        "https://e.com/2",
+    ]
 
 
 def test_composite_survives_one_backend_failure():
@@ -274,17 +288,28 @@ def test_http_get_retries_then_raises(monkeypatch):
 
     calls = {"n": 0}
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, timeout, context=None):
         calls["n"] += 1
         raise urllib.error.URLError("connection reset")
 
     monkeypatch.setattr("research_system.tools.urllib.request.urlopen", fake_urlopen)
     monkeypatch.setattr("research_system.tools.time.sleep", lambda *_: None)
+
     with pytest.raises(ToolError, match="failed"):
-        _http_get("https://en.wikipedia.org/w/api.php", timeout=1, retries=2)
+        _http_get(
+            "https://en.wikipedia.org/w/api.php",
+            timeout=1,
+            retries=2,
+        )
+
     assert calls["n"] == 3
 
 
 def test_openai_llm_requires_key():
     with pytest.raises(ValueError):
-        OpenAICompatibleLLM(Settings(llm_provider="openai-compatible", llm_api_key=None))
+        OpenAICompatibleLLM(
+            Settings(
+                llm_provider="openai-compatible",
+                llm_api_key=None,
+            )
+        )

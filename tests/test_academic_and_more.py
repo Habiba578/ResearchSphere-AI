@@ -8,8 +8,6 @@ in docs/testing-report.md.
 from __future__ import annotations
 
 import json
-import py_compile
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -282,7 +280,7 @@ def test_service_records_and_reopens_history(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# PDF + Gemini + LLM validation + Streamlit compile
+# PDF + Gemini + LLM validation
 # ---------------------------------------------------------------------------
 
 def test_markdown_to_pdf_produces_real_pdf():
@@ -307,8 +305,3 @@ def test_empty_llm_response_is_an_error():
     with pytest.raises(LLMResponseError):
         validate_llm_response("   ", "Ollama")
     assert validate_llm_response("hello", "Ollama") == "hello"
-
-
-def test_streamlit_app_compiles():
-    app = Path(__file__).resolve().parents[1] / "streamlit_app.py"
-    py_compile.compile(str(app), doraise=True)

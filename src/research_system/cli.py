@@ -9,7 +9,7 @@ run ``python scripts/check_ollama.py`` first to verify your setup)
 and collects real sources from DuckDuckGo, Wikipedia, and arXiv
 (internet connection required for sources; no API key needed). The
 draft is shown, then you are asked to approve it or reject it with
-feedback, exactly like the Streamlit interface.
+feedback, through the interactive research workflow.
 """
 
 from __future__ import annotations

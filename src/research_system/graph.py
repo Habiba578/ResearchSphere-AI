@@ -268,8 +268,8 @@ def create_sqlite_checkpointer(db_path: str | Path) -> SqliteSaver:
     path = Path(db_path)
     if str(path) != ":memory:" and path.parent and str(path.parent) not in ("", "."):
         path.parent.mkdir(parents=True, exist_ok=True)
-    # check_same_thread=False: Streamlit may touch the graph from a
-    # different thread than the one that created it.
+    # check_same_thread=False: API requests may access the graph
+    # from a different thread than the one that created it.
     conn = sqlite3.connect(str(path), check_same_thread=False)
     saver = SqliteSaver(conn)
     saver.setup()

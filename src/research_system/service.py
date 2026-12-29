@@ -1,4 +1,4 @@
-"""Thin service layer used by the Streamlit UI and the tests.
+"""Thin service layer used by the FastAPI API, CLI and tests.
 
 It hides LangGraph invocation details (thread config, interrupt
 payloads, ``Command`` resumes) behind three plain methods:
@@ -164,6 +164,23 @@ class ResearchService:
         """True when the thread is paused at the human-review interrupt."""
         snapshot = self.graph.get_state(self._config(thread_id))
         return bool(snapshot and snapshot.next)
+    def pending_interrupt_for_thread(self, thread_id: str) -> dict | None:
+        """Recover the pending interrupt payload from a checkpoint."""
+        snapshot = self.graph.get_state(self._config(thread_id))
+
+        if not snapshot:
+            return None
+
+        for task in getattr(snapshot, "tasks", ()):
+            for interrupt in getattr(task, "interrupts", ()):
+                value = getattr(interrupt, "value", interrupt)
+
+                if isinstance(value, dict):
+                    return value
+
+                return {"value": value}
+
+        return None
 
     @staticmethod
     def pending_interrupt(state: dict) -> dict | None:

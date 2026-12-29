@@ -2,8 +2,7 @@
 
 The LangGraph checkpointer already stores workflow state per thread;
 this module keeps a small, human-readable index of sessions (topic,
-status, timestamps, draft/final report) so the Streamlit "Previous
-Research History" section can list and reopen earlier runs. It uses
+status, timestamps, draft/final report) so the React frontend can list and reopen earlier research runs. It uses
 its own table in the same SQLite database file as the checkpoints
 (or an in-memory database for tests), so there is one file to back
 up and no extra service to run.
