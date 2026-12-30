@@ -21,6 +21,9 @@ import {
 
 import {
   checkHealth,
+  checkSession,
+  login,
+  logout,
   startResearch,
   resumeResearch,
   getHistory,
@@ -29,7 +32,6 @@ import {
   type ResearchResponse,
   type HistoryItem,
 } from './api'
-
 import './App.css'
 
 type Page =
@@ -81,6 +83,13 @@ function App() {
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
 
+  const [authChecking, setAuthChecking] = useState(true)
+  const [authenticated, setAuthenticated] = useState(false)
+  const [password, setPassword] = useState('')
+  const [loginError, setLoginError] = useState('')
+  const [isLoggingIn, setIsLoggingIn] = useState(false)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
+
   // Verify FastAPI connection.
   useEffect(() => {
     let active = true
@@ -109,14 +118,43 @@ function App() {
       active = false
     }
   }, [])
+  // Verify the user's login session.
+  useEffect(() => {
+    let active = true
+
+    const verifyLoginSession = async () => {
+      try {
+        const result = await checkSession()
+
+        if (active) {
+          setAuthenticated(result.authenticated)
+        }
+      } catch {
+        if (active) {
+          setAuthenticated(false)
+        }
+      } finally {
+        if (active) {
+          setAuthChecking(false)
+        }
+      }
+    }
+
+    verifyLoginSession()
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Load saved research sessions when a data page is opened.
   useEffect(() => {
     if (
-      activePage !== 'Overview' &&
+      !authenticated ||
+      (activePage !== 'Overview' &&
       activePage !== 'History' &&
       activePage !== 'Reports' &&
-      activePage !== 'Agent Activity'
+      activePage !== 'Agent Activity')
     ) {
       return
     }
@@ -153,10 +191,11 @@ function App() {
     return () => {
       active = false
     }
-  }, [activePage])
+  }, [activePage, authenticated])
   // Restore pending approval requests from saved LangGraph checkpoints.
   useEffect(() => {
     if (
+      !authenticated ||
       activePage !== 'Human Review' ||
       researchResult?.waiting_for_review
     ) {
@@ -225,11 +264,12 @@ function App() {
     return () => {
       active = false
     }
-  }, [
-    activePage,
-    researchResult?.waiting_for_review,
-    researchResult?.thread_id,
-  ])
+    }, [
+      activePage,
+      authenticated,
+      researchResult?.waiting_for_review,
+      researchResult?.thread_id,
+    ])
   // Derive the default activity workflow without setting state in an effect.
   const effectiveActivityThreadId =
     activityThreadId ||
@@ -240,6 +280,7 @@ function App() {
   // Load the selected workflow's actual state and activity log.
   useEffect(() => {
     if (
+      !authenticated ||
       activePage !== 'Agent Activity' ||
       !effectiveActivityThreadId
     ) {
@@ -279,13 +320,65 @@ function App() {
     return () => {
       active = false
     }
-  }, [activePage, effectiveActivityThreadId])
+  }, [activePage, authenticated, effectiveActivityThreadId])
 
   const openPage = (page: Page) => {
     setActivePage(page)
     setSidebarOpen(false)
     setNotice('')
   }
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setLoginError('')
+
+    if (!password.trim()) {
+      setLoginError('Please enter the demo password.')
+      return
+    }
+
+    try {
+      setIsLoggingIn(true)
+      const result = await login(password)
+
+      if (result.authenticated) {
+        setAuthenticated(true)
+        setPassword('')
+      } else {
+        setLoginError('Login was not successful.')
+      }
+    } catch (error) {
+      setLoginError(
+        error instanceof Error ? error.message : 'Unable to log in.',
+      )
+    } finally {
+      setIsLoggingIn(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    try {
+      setIsLoggingOut(true)
+      await logout()
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : 'Unable to log out.',
+      )
+      return
+    } finally {
+      setIsLoggingOut(false)
+    }
+
+    setAuthenticated(false)
+    setPassword('')
+    setLoginError('')
+    setResearchResult(null)
+    setHistoryItems([])
+    setActivityResult(null)
+    setActivityThreadId('')
+    setActivePage('Overview')
+  }
+
 
   const handleResearchSubmit = async (
     event: FormEvent<HTMLFormElement>,
@@ -1308,6 +1401,71 @@ const renderPage = () => {
   }
 }
 
+  if (authChecking) {
+    return (
+      <main className="auth-screen">
+        <section className="auth-card">
+          <div className="brand-mark">
+            <Workflow size={24} />
+          </div>
+          <h1>ResearchSphere AI</h1>
+          <p>Checking secure demo session...</p>
+        </section>
+      </main>
+    )
+  }
+
+  if (!authenticated) {
+    return (
+      <main className="auth-screen">
+        <section className="auth-card">
+          <div className="auth-brand">
+            <div className="brand-mark">
+              <Workflow size={24} />
+            </div>
+            <span>RESEARCHSPHERE AI</span>
+          </div>
+
+          <div className="auth-icon">
+            <ShieldCheck size={28} />
+          </div>
+
+          <h1>Welcome back</h1>
+          <p>Enter the demo password to access the research workspace.</p>
+
+          <form className="auth-form" onSubmit={handleLogin}>
+            <label htmlFor="demo-password">Demo password</label>
+
+            <input
+              id="demo-password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              required
+            />
+
+            <button
+              className="primary-button"
+              type="submit"
+              disabled={isLoggingIn}
+            >
+              {isLoggingIn ? 'Signing in...' : 'Access workspace'}
+            </button>
+
+            {loginError && (
+              <div className="notice-message" role="alert">
+                {loginError}
+              </div>
+            )}
+          </form>
+
+          <p className="auth-footnote">Protected research demo</p>
+        </section>
+      </main>
+    )
+  }
+
 return (
   <div className="app-shell">
     {sidebarOpen && (
@@ -1425,7 +1583,14 @@ return (
                 ? 'API connected'
                 : 'API disconnected'}
           </div>
-
+<button
+   className="logout-button"
+   type="button"
+   onClick={handleLogout}
+   disabled={isLoggingOut}
+>
+   {isLoggingOut ? 'Logging out...' : 'Log out'}
+</button>
           <div className="avatar">RS</div>
         </div>
       </header>

@@ -32,3 +32,5 @@ reports/*
 # Temporary backup files
 *.before_*
 *.bak
+*.before-*
+research-report-test.pdf

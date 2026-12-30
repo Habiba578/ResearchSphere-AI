@@ -1,7 +1,5 @@
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
-  
 export interface HealthResponse {
   status: string
   service: string
@@ -37,12 +35,17 @@ export interface HistoryResponse {
   total: number
 }
 
+export interface AuthResponse {
+  authenticated: boolean
+}
+
 async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...options.headers,
@@ -67,6 +70,23 @@ async function apiRequest<T>(
 
 export function checkHealth() {
   return apiRequest<HealthResponse>('/api/health')
+}
+
+export function login(password: string) {
+  return apiRequest<AuthResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  })
+}
+
+export function checkSession() {
+  return apiRequest<AuthResponse>('/api/auth/session')
+}
+
+export function logout() {
+  return apiRequest<AuthResponse>('/api/auth/logout', {
+    method: 'POST',
+  })
 }
 
 export function startResearch(topic: string, instructions = '') {

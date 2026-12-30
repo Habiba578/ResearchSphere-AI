@@ -8,8 +8,9 @@ from research_system.api import create_app
 
 
 @pytest.fixture()
-def client(service):
-    """Create an API client with the existing fake-backed service."""
+def client(service, monkeypatch):
+    """Create an API client with authentication disabled for API workflow tests."""
+    monkeypatch.setenv("DEMO_AUTH_ENABLED", "false")
     app = create_app(service)
     return TestClient(app)
 
